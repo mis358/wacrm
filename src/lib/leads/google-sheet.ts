@@ -1,0 +1,133 @@
+/**
+ * Copies visitor answers collected by a Flow into Google Sheets.
+ *
+ * Off unless both GOOGLE_SHEETS_WEBHOOK_URL (the Apps Script web app
+ * `/exec` address) and GOOGLE_SHEETS_WEBHOOK_SECRET are set. A flow is
+ * a lead form when it has a question saved as `enquiry`. It may also
+ * save `name`, `company` and `more` (later messages).
+ *
+ * Sent after every answer, not only at the end, so a visitor who stops
+ * half-way is still recorded. The script keeps one row per visitor per
+ * flow. Never throws: the answers are already saved in the CRM.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+const TIMEOUT_MS = 10_000
+const ATTEMPTS = 2
+
+export interface LeadRow {
+  key: string
+  source: string
+  name: string
+  phone: string
+  company: string
+  enquiry: string
+  more: string
+  occurred_at: string
+}
+
+const text = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().slice(0, 2000) : ''
+
+function appsScriptUrl(raw: string | undefined): string | null {
+  if (!raw) return null
+  try {
+    const url = new URL(raw.trim())
+    return url.protocol === 'https:' && url.hostname === 'script.google.com' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+export async function sendLeadToSheet(lead: LeadRow): Promise<boolean> {
+  const url = appsScriptUrl(process.env.GOOGLE_SHEETS_WEBHOOK_URL)
+  const secret = process.env.GOOGLE_SHEETS_WEBHOOK_SECRET?.trim()
+  if (!url || !secret) return false
+
+  let reason = ''
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    try {
+      // Apps Script answers through a redirect, so it must be followed.
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ secret, lead }),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+      const body = (await res.json()) as { ok?: boolean; error?: string }
+      if (res.ok && body.ok === true) return true
+      reason = body.error ?? `status ${res.status}`
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err)
+    }
+  }
+  console.error('[leads] Google Sheet update failed:', reason)
+  return false
+}
+
+export async function recordFlowLead(
+  db: SupabaseClient,
+  accountId: string,
+  flowRunId: string,
+): Promise<void> {
+  try {
+    const { data: run } = await db
+      .from('flow_runs')
+      .select('flow_id, contact_id, vars, started_at')
+      .eq('id', flowRunId)
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (!run?.contact_id) return
+
+    const vars = (run.vars ?? {}) as Record<string, unknown>
+    const name = text(vars.name)
+    const company = text(vars.company)
+    const enquiry = text(vars.enquiry)
+    const more = text(vars.more)
+
+    const { data: nodes } = await db
+      .from('flow_nodes')
+      .select('config')
+      .eq('flow_id', run.flow_id)
+      .eq('node_type', 'collect_input')
+    const isLeadForm = (nodes ?? []).some(
+      (n) => (n.config as { var_key?: string } | null)?.var_key === 'enquiry',
+    )
+    if (!isLeadForm) return
+
+    const [{ data: contact }, { data: flow }] = await Promise.all([
+      db
+        .from('contacts')
+        .select('name, phone')
+        .eq('id', run.contact_id)
+        .eq('account_id', accountId)
+        .maybeSingle(),
+      db.from('flows').select('name').eq('id', run.flow_id).maybeSingle(),
+    ])
+    if (!contact) return
+
+    const changes = { ...(name && { name }), ...(company && { company }) }
+    if (Object.keys(changes).length > 0) {
+      await db
+        .from('contacts')
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq('id', run.contact_id)
+        .eq('account_id', accountId)
+    }
+
+    const digits = String(contact.phone ?? '').replace(/\D/g, '')
+    await sendLeadToSheet({
+      key: `${run.flow_id}:${run.contact_id}`,
+      source: text(flow?.name),
+      name: name || text(contact.name),
+      phone: digits ? `+${digits}` : '',
+      company,
+      enquiry,
+      more,
+      occurred_at: String(run.started_at ?? new Date().toISOString()),
+    })
+  } catch (err) {
+    console.error('[leads] recording failed:', err instanceof Error ? err.message : err)
+  }
+}
