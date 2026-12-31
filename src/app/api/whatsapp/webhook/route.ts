@@ -26,6 +26,7 @@ import { isSignedByAccountApp } from '@/lib/whatsapp/app-binding'
 import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { recordFlowLead } from '@/lib/leads/google-sheet'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
@@ -873,6 +874,12 @@ async function processMessage(
     isFirstInboundMessage,
   })
   const flowConsumed = flowResult.consumed
+
+  // Copy the visitor's answers to Google Sheets. Runs after the flow has
+  // already replied, and never throws.
+  if (flowConsumed && flowResult.flow_run_id) {
+    await recordFlowLead(supabaseAdmin(), accountId, flowResult.flow_run_id)
+  }
 
   // Fire any automations that react to this webhook event. All dispatches
   // run here (not earlier) so the contact, conversation, and inbound
