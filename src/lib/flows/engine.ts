@@ -1028,6 +1028,12 @@ export async function dispatchInboundToFlows(
         nodeKeys: nodes,
         now,
       });
+      if (!closure && restartsFlow(runFlow!, input.message)) {
+        // Scanning the QR code again mid-way must not be saved as an answer.
+        await endRun(db, activeRun.id, "cancelled", "restarted_by_keyword");
+        ownedRunId = null;
+        return startNewRun(db, runFlow!, input, nodes);
+      }
       if (!closure) {
         return handleReplyForActiveRun(
           db,
@@ -1063,6 +1069,16 @@ export async function dispatchInboundToFlows(
     }
     return { consumed: false, outcome: "no_match" };
   }
+}
+
+/** True when a text reply is the flow's own trigger phrase (3+ words). */
+function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
+  if (flow.trigger_type !== "keyword" || message.kind !== "text") return false;
+  const config = flow.trigger_config as KeywordTriggerConfig;
+  const phrases = (config.keywords ?? []).filter(
+    (k) => k.trim().split(/\s+/).length >= 3,
+  );
+  return matchesKeywordTrigger(message.text, { ...config, keywords: phrases });
 }
 
 async function handleReplyForActiveRun(
