@@ -1,7 +1,8 @@
 /**
- * Copies visitor answers collected by a Flow into Google Sheets.
+ * Copies visitor answers collected by a Flow onto the CRM contact and
+ * into Google Sheets.
  *
- * Off unless both GOOGLE_SHEETS_WEBHOOK_URL (the Apps Script web app
+ * The Sheet is off unless both GOOGLE_SHEETS_WEBHOOK_URL (the Apps Script web app
  * `/exec` address) and GOOGLE_SHEETS_WEBHOOK_SECRET are set. A flow is
  * a lead form when it has a question saved as `company` or `enquiry`.
  * `name`, `company`, `city_state`, `contact_no`, `email` and
@@ -14,6 +15,7 @@
  * flow. Never throws: the answers are already saved in the CRM.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { saveLeadDetails } from './crm-details'
 
 const TIMEOUT_MS = 10_000
 const ATTEMPTS = 2
@@ -146,7 +148,13 @@ export async function recordFlowLead(
     ])
     if (!contact) return
 
-    const changes = { ...(name && { name }), ...(company && { company }) }
+    const given = (value: string) => (value === 'Not given' ? '' : value)
+    const email = given(text(vars.email))
+    const changes = {
+      ...(name && { name }),
+      ...(given(company) && { company }),
+      ...(email && { email }),
+    }
     if (Object.keys(changes).length > 0) {
       await db
         .from('contacts')
@@ -154,6 +162,10 @@ export async function recordFlowLead(
         .eq('id', run.contact_id)
         .eq('account_id', accountId)
     }
+
+    // Feedback has fields of its own in the CRM.
+    const enquiry = { ...vars, feedback: '', feedback_remarks: '' }
+    await saveLeadDetails(db, accountId, run.contact_id, vars, leadLines(enquiry)).catch((err) => console.error('[leads] CRM details failed:', err instanceof Error ? err.message : err))
 
     const digits = String(contact.phone ?? '').replace(/\D/g, '')
     const phone = digits ? `+${digits}` : ''
