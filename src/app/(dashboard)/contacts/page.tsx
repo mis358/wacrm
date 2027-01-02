@@ -63,12 +63,15 @@ import {
   contactSearchFilter,
   contactSearchPattern,
 } from '@/lib/contacts/search-filter';
+import { LEAD_FIELDS } from '@/lib/leads/crm-details';
 import { pageAfterRangeError, pageAfterShrink } from '@/lib/contacts/page-bounds';
 
 const PAGE_SIZE = 25;
 
 interface ContactWithTags extends Contact {
   tags?: Tag[];
+  /** Newest first. */
+  enquiries?: string[];
 }
 
 export default function ContactsPage() {
@@ -212,12 +215,25 @@ export default function ContactsPage() {
 
     // Fetch tags for these contacts
     const contactIds = contactRows.map((c) => c.id);
-    const { data: contactTags } = await supabase
-      .from('contact_tags')
-      .select('contact_id, tag_id')
-      .in('contact_id', contactIds);
+    const [{ data: contactTags }, { data: enquiryRows }] = await Promise.all([
+      supabase
+        .from('contact_tags')
+        .select('contact_id, tag_id')
+        .in('contact_id', contactIds),
+      supabase
+        .from('contact_custom_values')
+        .select('contact_id, value, custom_fields!inner(field_name)')
+        .eq('custom_fields.field_name', LEAD_FIELDS.enquiry)
+        .in('contact_id', contactIds),
+    ]);
     if (seq !== fetchSeq.current) return; // superseded by a newer fetch
 
+    const enquiryByContact = new Map(
+      (enquiryRows ?? []).map((r) => [
+        r.contact_id as string,
+        String(r.value ?? '').split('\n').filter(Boolean).reverse(),
+      ]),
+    );
     const tagsByContact: Record<string, string[]> = {};
     contactTags?.forEach((ct) => {
       if (!tagsByContact[ct.contact_id]) tagsByContact[ct.contact_id] = [];
@@ -229,6 +245,7 @@ export default function ContactsPage() {
       tags: (tagsByContact[c.id] ?? [])
         .map((tid) => tagsMap[tid])
         .filter(Boolean),
+      enquiries: enquiryByContact.get(c.id) ?? [],
     }));
 
     setContacts(enriched);
@@ -581,6 +598,7 @@ export default function ContactsPage() {
               <TableHead className="text-muted-foreground">{t('tableColumns.phone')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.email')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.company')}</TableHead>
+              <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.enquiry')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.tags')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.createdAt')}</TableHead>
               <TableHead className="text-muted-foreground w-12" />
@@ -589,7 +607,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="size-6 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">{t('loading')}</p>
@@ -598,7 +616,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
@@ -648,10 +666,18 @@ export default function ContactsPage() {
                   <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
                     {contact.company || <span className="text-muted-foreground">-</span>}
                   </TableCell>
+                  <TableCell className="text-muted-foreground hidden md:table-cell text-xs whitespace-normal">
+                    <div
+                      className="line-clamp-2 min-w-40 max-w-72 whitespace-pre-line break-words"
+                      title={contact.enquiries?.join('\n')}
+                    >
+                      {contact.enquiries?.length ? contact.enquiries.join('\n') : '-'}
+                    </div>
+                  </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div className="flex flex-wrap gap-1">
                       {contact.tags && contact.tags.length > 0 ? (
-                        contact.tags.slice(0, 3).map((tag) => (
+                        contact.tags.slice(0, 5).map((tag) => (
                           <span
                             key={tag.id}
                             className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium"
@@ -666,9 +692,9 @@ export default function ContactsPage() {
                       ) : (
                         <span className="text-muted-foreground text-xs">-</span>
                       )}
-                      {contact.tags && contact.tags.length > 3 && (
+                      {contact.tags && contact.tags.length > 5 && (
                         <span className="text-[10px] text-muted-foreground">
-                          +{contact.tags.length - 3}
+                          +{contact.tags.length - 5}
                         </span>
                       )}
                     </div>
