@@ -122,6 +122,12 @@ export interface CollectInputNodeConfig {
    * It is saved under `var_key` and may lead to a different step.
    */
   photo?: { var_key: string; next_node_key: string };
+  /**
+   * Set on questions that must be answered before a menu is offered. A
+   * menu number, or one of `words`, is not saved: `text` is sent and the
+   * same question stays open.
+   */
+  menu_first?: { text: string; words?: string[] };
   /** Prompt text sent to the customer before they reply. */
   prompt_text: string;
   /**

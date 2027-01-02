@@ -1088,6 +1088,13 @@ export function normalizeMenuChoice(text: string): string {
   return match ? match[1] : typed;
 }
 
+/** True for a menu number, or a menu word, typed on its own. */
+export function isMenuRequest(text: string, words: string[] = []): boolean {
+  if (/^[1-9]$/.test(normalizeMenuChoice(text))) return true;
+  const typed = text.trim().toLowerCase().replace(/[\s.!?]+$/, "");
+  return words.some((w) => w.toLowerCase() === typed);
+}
+
 /** True when a text reply is the flow's own trigger phrase (3+ words). */
 function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
   if (flow.trigger_type !== "keyword" || message.kind !== "text") return false;
@@ -1142,6 +1149,27 @@ async function handleReplyForActiveRun(
     const varKey = photo?.var_key ?? cfg.var_key;
     const nextKey = photo?.next_node_key ?? cfg.next_node_key;
     const typed = message.text.trim();
+    if (!photo && cfg.menu_first && isMenuRequest(typed, cfg.menu_first.words)) {
+      // Not an answer. Ask again without using up a fallback attempt.
+      await logEvent(db, run.id, "fallback_fired", currentNode.node_key, {
+        action: "menu_before_answer",
+      });
+      try {
+        await engineSendText({
+          accountId: run.account_id,
+          userId: run.user_id,
+          conversationId: run.conversation_id!,
+          contactId: run.contact_id!,
+          text: interpolateVars(cfg.menu_first.text, run.vars),
+        });
+      } catch (err) {
+        await logEvent(db, run.id, "error", currentNode.node_key, {
+          reason: "reprompt_send_failed",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return { consumed: true, flow_run_id: run.id, outcome: "fallback_fired" };
+    }
     let captured = typed;
     if (photo) captured = typed ? `Photo received - ${typed}` : "Photo received";
     else if (cfg.var_key === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
