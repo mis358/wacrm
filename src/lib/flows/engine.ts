@@ -1297,15 +1297,16 @@ async function handleReplyForActiveRun(
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
     const photo = message.has_photo ? cfg.photo : undefined;
-    const varKey = photo?.var_key ?? cfg.var_key;
-    const nextKey = photo?.next_node_key ?? cfg.next_node_key;
     const typed = message.text.trim();
+    const toMenu = !photo && isMenuRequest(typed) ? cfg.menu_reply : undefined;
+    const varKey = (photo ?? toMenu)?.var_key ?? cfg.var_key;
+    const nextKey = (photo ?? toMenu)?.next_node_key ?? cfg.next_node_key;
     if (cfg.details && !photo && nextKey) {
       return askForDetails(db, run, currentNode, cfg, cfg.details, typed, nodes);
     }
     let captured = typed;
     if (photo) captured = typed ? `Photo received - ${typed}` : "Photo received";
-    else if (cfg.var_key === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
+    else if (varKey === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
     if (captured.length > 0 && varKey && nextKey) {
       const inCaption = cfg.details ? parseDetails(typed, run.vars, cfg.prompt_text, cfg.details.need) : {};
       const newVars = { ...run.vars, ...inCaption, [varKey]: captured };

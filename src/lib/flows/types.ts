@@ -160,6 +160,11 @@ export interface CollectInputNodeConfig {
     menu_words?: string[];
   };
   /**
+   * Lets a menu number typed at this question open the menu instead of
+   * being saved as the answer.
+   */
+  menu_reply?: { var_key: string; next_node_key: string };
+  /**
    * Moves on to another step when nobody replies for `after_seconds`.
    * Skipped once the variable named in `unless` is set.
    */
