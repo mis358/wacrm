@@ -5,7 +5,9 @@ import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag } from '@/types';
+import type { Contact, Tag, ContactTag, CustomField } from '@/types';
+import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
+import { isFormField } from '@/lib/leads/crm-details';
 import {
   findExistingContact,
   isExactMatch,
@@ -24,6 +26,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -70,6 +73,11 @@ export function ContactForm({
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
+  const [customFields, setCustomFields] = useState<CustomField[]>([]);
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
+  // Ids of the fields typed in. Only these are saved, so an answer the bot
+  // adds while the form is open is not overwritten.
+  const [changedFieldIds, setChangedFieldIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -80,6 +88,28 @@ export function ContactForm({
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
       setDupMatch(null);
       fetchTags();
+      // Nothing is shown, and so nothing can be saved over, until the
+      // current values have loaded.
+      setCustomFields([]);
+      setCustomValues({});
+      setChangedFieldIds([]);
+      let stale = false;
+      void (async () => {
+        const [fields, values] = await Promise.all([
+          supabase.from('custom_fields').select('*').order('field_name'),
+          contact
+            ? supabase.from('contact_custom_values').select('*').eq('contact_id', contact.id)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (stale || fields.error || values.error) return;
+        const shown = ((fields.data ?? []) as CustomField[]).filter((f) => isFormField(f.field_name));
+        const byField = new Map((values.data ?? []).map((v) => [v.custom_field_id, v.value ?? '']));
+        setCustomValues(Object.fromEntries(shown.map((f) => [f.id, byField.get(f.id) ?? ''])));
+        setCustomFields(shown);
+      })();
+      return () => {
+        stale = true;
+      };
     }
   }, [open, contact]);
 
@@ -204,6 +234,25 @@ export function ContactForm({
         for (const tagId of toAdd) {
           await addContactTag(contactId, tagId);
         }
+
+        const { upserts, clearedFieldIds } = planCustomValueWrites(
+          contactId,
+          Object.fromEntries(changedFieldIds.map((id) => [id, customValues[id] ?? ''])),
+        );
+        if (upserts.length > 0) {
+          const { error } = await supabase
+            .from('contact_custom_values')
+            .upsert(upserts, { onConflict: 'contact_id,custom_field_id' });
+          if (error) throw error;
+        }
+        if (isEdit && clearedFieldIds.length > 0) {
+          const { error } = await supabase
+            .from('contact_custom_values')
+            .delete()
+            .eq('contact_id', contactId)
+            .in('custom_field_id', clearedFieldIds);
+          if (error) throw error;
+        }
       }
 
       toast.success(isEdit ? t('toastSuccessEdit') : t('toastSuccessAdd'));
@@ -235,7 +284,7 @@ export function ContactForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-md">
+      <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-popover-foreground">
             {isEdit ? t('editTitle') : t('addTitle')}
@@ -335,6 +384,24 @@ export function ContactForm({
               className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
             />
           </div>
+
+          {customFields.map((field) => (
+            <div key={field.id} className="space-y-2">
+              <Label htmlFor={`cf-${field.id}`} className="text-muted-foreground">
+                {field.field_name}
+              </Label>
+              <Textarea
+                id={`cf-${field.id}`}
+                value={customValues[field.id] ?? ''}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setCustomValues((prev) => ({ ...prev, [field.id]: value }));
+                  setChangedFieldIds((prev) => [...new Set([...prev, field.id])]);
+                }}
+                className="min-h-8 max-h-40 py-1.5 bg-muted border-border text-foreground"
+              />
+            </div>
+          ))}
 
           <div className="space-y-2">
             <Label className="text-muted-foreground">{t('tagsLabel')}</Label>

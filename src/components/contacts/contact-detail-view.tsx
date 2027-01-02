@@ -658,7 +658,7 @@ export function ContactDetailView({
                         <Label className="text-muted-foreground text-xs capitalize">
                           {field.field_name}
                         </Label>
-                        <Input
+                        <Textarea
                           value={customValues[field.id] ?? ''}
                           onChange={(e) =>
                             setCustomValues((prev) => ({
@@ -667,7 +667,7 @@ export function ContactDetailView({
                             }))
                           }
                           placeholder={t('enterCustomField', { name: field.field_name })}
-                          className="bg-muted border-border text-foreground h-8 text-sm placeholder:text-muted-foreground"
+                          className="bg-muted border-border text-foreground min-h-8 py-1.5 text-sm placeholder:text-muted-foreground"
                         />
                       </div>
                     ))}
