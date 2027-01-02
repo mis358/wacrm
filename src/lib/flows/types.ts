@@ -142,6 +142,11 @@ export interface CollectInputNodeConfig {
      * asked for. `[details]` in a question becomes the list still needed.
      */
     from_whatsapp?: boolean;
+    /**
+     * Which details must be given; all of them when unset. The question
+     * is skipped when WhatsApp already gave them.
+     */
+    need?: string[];
     /** The question when WhatsApp gives no usable name (emoji only). */
     no_name_text?: string;
     /** Above the missing details when nothing could be read. */

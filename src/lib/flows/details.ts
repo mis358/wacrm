@@ -62,20 +62,20 @@ export function usableName(profileName: unknown): string {
   return /\p{L}[\p{L}\p{M}]/u.test(name) && !CHAT.test(name) && !NONE.test(name) ? name : "";
 }
 
-export const detailList = (have: Record<string, unknown>) =>
-  missingDetails(have).map((f) => `${f.label}:`).join("\n");
+export const detailList = (have: Record<string, unknown>, need?: string[]) =>
+  missingDetails(have, need).map((f) => `${f.label}:`).join("\n");
 
-export function missingDetails(have: Record<string, unknown>) {
-  return DETAIL_FIELDS.filter(({ key }) => typeof have[key] !== "string" || !have[key]);
+export function missingDetails(have: Record<string, unknown>, need?: string[]) {
+  return DETAIL_FIELDS.filter(({ key }) => (!need || need.includes(key)) && (typeof have[key] !== "string" || !have[key]));
 }
 
 /** New details found in `message`. `ask` is the question, whose own lines are ignored. */
-export function parseDetails(message: string, have: Record<string, unknown>, ask = ""): Details {
+export function parseDetails(message: string, have: Record<string, unknown>, ask = "", need?: string[]): Details {
   const found: Details = {};
   const open = (key: Key) => !have[key] && !found[key];
   const asked = new Set(ask.split("\n").map(clean).filter(Boolean));
   let lines = message.split(/\n/).filter((l) => l.trim() && !asked.has(clean(l)));
-  const missing = missingDetails(have);
+  const missing = missingDetails(have, need);
 
   // "Name: Asha, City: Pune" on one line.
   lines = lines.flatMap((l) =>
@@ -101,7 +101,9 @@ export function parseDetails(message: string, have: Record<string, unknown>, ask
 
   // A bare "no" can only mean there is no email or company to give.
   if (loose.length === 1 && NONE.test(loose[0].trim())) {
-    for (const key of ["email", "company"] as const) if (open(key)) found[key] = "Not given";
+    for (const key of ["email", "company"] as const) {
+      if (open(key) && missing.some((f) => f.key === key)) found[key] = "Not given";
+    }
     return found;
   }
 

@@ -720,8 +720,14 @@ async function advanceFromNodeKey(
       // Send the prompt and suspend. Customer's next TEXT reply will
       // wake us up via handleReplyForActiveRun's collect_input branch.
       const cfg = node.config as unknown as CollectInputNodeConfig;
+      if (cfg.details?.from_whatsapp) {
+        await fillFromWhatsApp(db, run);
+        if (cfg.next_node_key && missingDetails(run.vars, cfg.details.need).length === 0) {
+          currentKey = cfg.next_node_key;
+          continue;
+        }
+      }
       try {
-        if (cfg.details?.from_whatsapp) await fillFromWhatsApp(db, run);
         const { whatsapp_message_id } = await engineSendText({
           accountId: run.account_id,
     userId: run.user_id,
@@ -1160,7 +1166,7 @@ async function fillFromWhatsApp(db: AdminClient, run: FlowRunRow): Promise<void>
 function questionText(cfg: CollectInputNodeConfig, vars: Record<string, unknown>): string {
   const text = (!vars.name && cfg.details?.no_name_text) || cfg.prompt_text;
   const filled = interpolateVars(text, vars);
-  return cfg.details ? filled.replace("[details]", detailList(vars)) : filled;
+  return cfg.details ? filled.replace("[details]", detailList(vars, cfg.details.need)) : filled;
 }
 
 /** One reply to a question that asks for all contact details together. */
@@ -1176,9 +1182,9 @@ async function askForDetails(
   const asked = [cfg.prompt_text, details.no_name_text, details.first_text, details.missing_text, details.none_text, details.card_text]
     .filter(Boolean)
     .join("\n");
-  const found = isMenuRequest(typed, details.menu_words) ? {} : parseDetails(typed, run.vars, asked);
+  const found = isMenuRequest(typed, details.menu_words) ? {} : parseDetails(typed, run.vars, asked, details.need);
   const newVars = { ...run.vars, ...found };
-  const missing = missingDetails(newVars);
+  const missing = missingDetails(newVars, details.need);
   const nextKey = missing.length === 0 ? cfg.next_node_key : node.node_key;
   if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
     return lostReplyRace(db, run, node.node_key);
@@ -1201,7 +1207,7 @@ async function askForDetails(
       contactId: run.contact_id!,
       text: [
         Object.keys(found).length > 0 ? details.missing_text : details.first_text,
-        detailList(newVars),
+        detailList(newVars, details.need),
         canBeNone ? details.none_text : undefined,
         details.card_text,
       ]
@@ -1281,7 +1287,7 @@ async function handleReplyForActiveRun(
     if (photo) captured = typed ? `Photo received - ${typed}` : "Photo received";
     else if (cfg.var_key === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
     if (captured.length > 0 && varKey && nextKey) {
-      const inCaption = cfg.details ? parseDetails(typed, run.vars, cfg.prompt_text) : {};
+      const inCaption = cfg.details ? parseDetails(typed, run.vars, cfg.prompt_text, cfg.details.need) : {};
       const newVars = { ...run.vars, ...inCaption, [varKey]: captured };
       if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
