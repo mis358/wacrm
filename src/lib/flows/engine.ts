@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { pauseAfterDocument } from "./pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
 import { removeContactTag } from "@/lib/contacts/tag-write";
 import { checkRunTimeout, markRunTimedOut, type RunTimeoutCheck } from "./timeout";
@@ -709,6 +710,9 @@ async function advanceFromNodeKey(
         return { outcome: "completed" };
       }
       currentKey = cfg.next_node_key;
+      // WhatsApp delivers files slower than text, so without a pause the
+      // next question shows up above the file it should follow.
+      if (cfg.media_type === "document") await pauseAfterDocument();
       continue;
     }
     if (node.node_type === "collect_input") {
@@ -1071,6 +1075,19 @@ export async function dispatchInboundToFlows(
   }
 }
 
+/** A question saved under this name is a numbered menu. */
+export const MENU_CHOICE_VAR = "choice";
+
+/**
+ * "1", "1.", "1\uFE0F\u20E3", "Option 1" and "no. 1" all mean 1. Anything
+ * else (a sentence, "1 and 2", a phone number) is kept as typed.
+ */
+export function normalizeMenuChoice(text: string): string {
+  const typed = text.trim();
+  const match = /^(?:(?:option|number|no|press)\b[\s.:#-]*)?([1-9])[\s.)\uFE0F\u20E3]*$/i.exec(typed);
+  return match ? match[1] : typed;
+}
+
 /** True when a text reply is the flow's own trigger phrase (3+ words). */
 function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
   if (flow.trigger_type !== "keyword" || message.kind !== "text") return false;
@@ -1121,7 +1138,10 @@ async function handleReplyForActiveRun(
     currentNode.node_type === "collect_input"
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
-    const captured = message.text.trim();
+    const captured =
+      cfg.var_key === MENU_CHOICE_VAR
+        ? normalizeMenuChoice(message.text)
+        : message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
       const newVars = { ...run.vars, [cfg.var_key]: captured };
       if (!(await claimReplyTransition(db, run, cfg.next_node_key, { vars: newVars }))) {
