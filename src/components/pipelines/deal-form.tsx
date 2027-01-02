@@ -236,6 +236,18 @@ export function DealForm({
       }
     }
 
+    // The chat goes to the same salesperson, who is then notified.
+    if ((deal?.assigned_to ?? "") !== assignedTo) {
+      const owner = profiles.find((p) => p.id === assignedTo);
+      if (!assignedTo || owner) {
+        const { error } = await supabase
+          .from("conversations")
+          .update({ assigned_agent_id: owner?.user_id ?? null })
+          .eq("contact_id", contactId);
+        if (error) console.error("Failed to assign the chat:", error.message);
+      }
+    }
+
     setSaving(false);
     toast.success(deal ? t("toastUpdated") : t("toastCreated"));
     onOpenChange(false);
