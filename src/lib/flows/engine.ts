@@ -1138,21 +1138,24 @@ async function handleReplyForActiveRun(
     currentNode.node_type === "collect_input"
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
-    const captured =
-      cfg.var_key === MENU_CHOICE_VAR
-        ? normalizeMenuChoice(message.text)
-        : message.text.trim();
-    if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
-      const newVars = { ...run.vars, [cfg.var_key]: captured };
-      if (!(await claimReplyTransition(db, run, cfg.next_node_key, { vars: newVars }))) {
+    const photo = message.has_photo ? cfg.photo : undefined;
+    const varKey = photo?.var_key ?? cfg.var_key;
+    const nextKey = photo?.next_node_key ?? cfg.next_node_key;
+    const typed = message.text.trim();
+    let captured = typed;
+    if (photo) captured = typed ? `Photo received - ${typed}` : "Photo received";
+    else if (cfg.var_key === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
+    if (captured.length > 0 && varKey && nextKey) {
+      const newVars = { ...run.vars, [varKey]: captured };
+      if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
       run.vars = newVars;
       await logEvent(db, run.id, "node_entered", currentNode.node_key, {
-        captured_key: cfg.var_key,
+        captured_key: varKey,
         captured_length: captured.length,
       });
-      const outcome = await advanceFromNodeKey(db, run, cfg.next_node_key, nodes);
+      const outcome = await advanceFromNodeKey(db, run, nextKey, nodes);
       return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
     }
   }

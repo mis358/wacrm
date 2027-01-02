@@ -117,6 +117,11 @@ export interface HandoffNodeConfig {
  * v2 will start enforcing.
  */
 export interface CollectInputNodeConfig {
+  /**
+   * Set when a photo is also a valid answer (a visiting card, a product).
+   * It is saved under `var_key` and may lead to a different step.
+   */
+  photo?: { var_key: string; next_node_key: string };
   /** Prompt text sent to the customer before they reply. */
   prompt_text: string;
   /**
@@ -319,8 +324,10 @@ export const DEFAULT_FALLBACK_POLICY: FlowFallbackPolicy = {
 export type ParsedInbound =
   | {
       kind: "text";
-      /** The user's typed message body. */
+      /** The user's typed message body, or the caption of a photo. */
       text: string;
+      /** True when the message is a photo or a document. */
+      has_photo?: boolean;
       /** Meta's `messages[0].id` — used for idempotency. */
       meta_message_id: string;
     }
