@@ -48,6 +48,14 @@ export interface SendButtonsNodeConfig {
     /** node_key the runner advances to when this button is tapped. */
     next_node_key: string;
   }>;
+  /**
+   * Saves the tapped (or typed) button title under this name. Once
+   * answered or passed over, `_<name>_asked` is set so a condition can
+   * avoid asking twice.
+   */
+  save_as?: string;
+  /** Where any other typed reply goes, saved under `var_key`. */
+  text_reply?: { var_key: string; next_node_key: string };
 }
 
 export interface SendListNodeConfig {

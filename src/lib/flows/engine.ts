@@ -1106,6 +1106,37 @@ function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
   return matchesKeywordTrigger(message.text, { ...config, keywords: phrases });
 }
 
+/**
+ * A reply to buttons that save their answer: a tap, the button's title
+ * typed out, or any other text when the node allows it. A tap also counts
+ * later, while the customer is at a menu and the buttons have scrolled up.
+ */
+export function matchSavedButton(
+  current: FlowNodeRow,
+  message: ParsedInbound,
+  nodes: Map<string, FlowNodeRow>,
+): { next: string; vars: Record<string, string> } | null {
+  const atMenu = current.node_type === "collect_input" && current.config.var_key === MENU_CHOICE_VAR;
+  const candidates = message.kind === "interactive_reply" && atMenu ? [...nodes.values()] : [current];
+  for (const node of candidates) {
+    if (node.node_type !== "send_buttons") continue;
+    const cfg = node.config as unknown as SendButtonsNodeConfig;
+    if (!cfg.save_as) continue;
+    const asked = { [`_${cfg.save_as}_asked`]: "yes" };
+    const typed = message.kind === "text" ? message.text.trim() : "";
+    const hit = cfg.buttons?.find((b) =>
+      message.kind === "interactive_reply"
+        ? b.reply_id === message.reply_id
+        : b.title.toLowerCase() === typed.toLowerCase().replace(/[\s.!]+$/, ""),
+    );
+    if (hit) return { next: hit.next_node_key, vars: { ...asked, [cfg.save_as]: hit.title } };
+    if (message.kind !== "text" || !cfg.text_reply) continue;
+    const value = normalizeMenuChoice(typed) || (message.has_photo ? "Photo received" : "");
+    if (value) return { next: cfg.text_reply.next_node_key, vars: { ...asked, [cfg.text_reply.var_key]: value } };
+  }
+  return null;
+}
+
 /** One reply to a question that asks for all contact details together. */
 async function askForDetails(
   db: AdminClient,
@@ -1189,6 +1220,19 @@ async function handleReplyForActiveRun(
   //
   // Everything else falls through to the fallback policy below.
   let matched: string | null = null;
+  const rated = matchSavedButton(currentNode, message, nodes);
+  if (rated) {
+    const newVars = { ...run.vars, ...rated.vars };
+    if (!(await claimReplyTransition(db, run, rated.next, { vars: newVars }))) {
+      return lostReplyRace(db, run, currentNode.node_key);
+    }
+    run.vars = newVars;
+    await logEvent(db, run.id, "node_entered", currentNode.node_key, {
+      captured_key: Object.keys(rated.vars).join(","),
+    });
+    const outcome = await advanceFromNodeKey(db, run, rated.next, nodes);
+    return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
+  }
   if (
     message.kind === "interactive_reply" &&
     (currentNode.node_type === "send_buttons" ||
