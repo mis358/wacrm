@@ -869,6 +869,7 @@ async function processMessage(
         : {
             kind: 'text',
             text: contentText ?? message.text?.body ?? '',
+            has_photo: message.type === 'image' || message.type === 'document',
             meta_message_id: message.id,
           },
     isFirstInboundMessage,
