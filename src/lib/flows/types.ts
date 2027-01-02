@@ -159,6 +159,11 @@ export interface CollectInputNodeConfig {
     card_text?: string;
     menu_words?: string[];
   };
+  /**
+   * Moves on to another step when nobody replies for `after_seconds`.
+   * Skipped once the variable named in `unless` is set.
+   */
+  idle?: { after_seconds: number; next_node_key: string; unless?: string };
   /** Prompt text sent to the customer before they reply. */
   prompt_text: string;
   /**

@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { detailList, missingDetails, parseDetails, usableName } from "./details";
+import { whenIdle } from "./idle";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { pauseAfterDocument } from "./pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -769,6 +770,9 @@ async function advanceFromNodeKey(
           reason: "lost_race_during_advance",
         });
       }
+      if (cfg.idle && !(cfg.idle.unless && run.vars[cfg.idle.unless])) {
+        continueWhenIdle(db, { ...run, current_node_key: node.node_key }, cfg.idle, nodes);
+      }
       return { outcome: "advanced" };
     }
     if (node.node_type === "condition") {
@@ -1142,6 +1146,22 @@ export function matchSavedButton(
     if (value) return { next: cfg.text_reply.next_node_key, vars: { ...asked, [cfg.text_reply.var_key]: value } };
   }
   return null;
+}
+
+/**
+ * Any reply changes `transition_seq`, and a restart ends the run, so the
+ * claim only succeeds when the customer has been silent since.
+ */
+function continueWhenIdle(
+  db: AdminClient,
+  run: FlowRunRow,
+  idle: NonNullable<CollectInputNodeConfig["idle"]>,
+  nodes: Map<string, FlowNodeRow>,
+): void {
+  whenIdle(idle.after_seconds, async () => {
+    if (!(await claimReplyTransition(db, run, idle.next_node_key))) return;
+    await advanceFromNodeKey(db, run, idle.next_node_key, nodes);
+  });
 }
 
 /** Saves the name and number WhatsApp already gave us, so they are not asked. */
