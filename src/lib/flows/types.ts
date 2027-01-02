@@ -34,7 +34,17 @@ export interface SendMessageNodeConfig {
   next_node_key: string;
 }
 
+/**
+ * Short replies with a meaning of their own, such as "no thanks". They
+ * are not saved. Without a next step the reply is accepted in silence.
+ * The word "[emoji]" stands for a reply with no letters or digits.
+ */
+export type QuickReplies = { words: string[]; next_node_key?: string }[];
+
 export interface SendButtonsNodeConfig {
+  quick_replies?: QuickReplies;
+  /** See CollectInputNodeConfig. */
+  idle?: { after_seconds: number; next_node_key: string; unless?: string };
   text: string;
   /** Optional header / footer lines around the buttons. */
   header_text?: string;
@@ -49,7 +59,8 @@ export interface SendButtonsNodeConfig {
     next_node_key: string;
   }>;
   /**
-   * Saves the tapped (or typed) button title under this name. Once
+   * Saves the tapped (or typed) button title, without any leading emoji,
+   * under this name. Once
    * answered or passed over, `_<name>_asked` is set so a condition can
    * avoid asking twice.
    */
@@ -125,6 +136,7 @@ export interface HandoffNodeConfig {
  * v2 will start enforcing.
  */
 export interface CollectInputNodeConfig {
+  quick_replies?: QuickReplies;
   /**
    * Set when a photo is also a valid answer (a visiting card, a product).
    * It is saved under `var_key` and may lead to a different step.

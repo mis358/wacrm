@@ -55,6 +55,7 @@ import {
   type FlowRow,
   type FlowRunRow,
   type ParsedInbound,
+  type QuickReplies,
   type SendButtonsNodeConfig,
   type SendListNodeConfig,
   type SendMediaNodeConfig,
@@ -770,9 +771,7 @@ async function advanceFromNodeKey(
           reason: "lost_race_during_advance",
         });
       }
-      if (cfg.idle && !(cfg.idle.unless && run.vars[cfg.idle.unless])) {
-        continueWhenIdle(db, { ...run, current_node_key: node.node_key }, cfg.idle, nodes);
-      }
+      startIdleTimer(db, run, node, nodes);
       return { outcome: "advanced" };
     }
     if (node.node_type === "condition") {
@@ -860,6 +859,7 @@ async function advanceFromNodeKey(
           reason: "lost_race_during_advance",
         });
       }
+      startIdleTimer(db, run, node, nodes);
       return { outcome: "advanced" };
     }
     if (node.node_type === "send_list") {
@@ -1117,10 +1117,26 @@ function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
   return matchesKeywordTrigger(message.text, { ...config, keywords: phrases });
 }
 
+/** "😞 Bad" -> "Bad". */
+const plainTitle = (title: string) => title.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+
+export function matchQuickReply(
+  replies: QuickReplies | undefined,
+  text: string,
+): QuickReplies[number] | undefined {
+  if (!replies || !text.trim()) return undefined;
+  const typed = text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim();
+  return replies.find((r) => r.words.includes(typed || "[emoji]"));
+}
+
 /**
  * A reply to buttons that save their answer: a tap, the button's title
  * typed out, or any other text when the node allows it. A tap also counts
- * later, while the customer is at a menu and the buttons have scrolled up.
+ * later, while the customer is at a menu or at other such buttons.
  */
 export function matchSavedButton(
   current: FlowNodeRow,
@@ -1128,7 +1144,11 @@ export function matchSavedButton(
   nodes: Map<string, FlowNodeRow>,
 ): { next: string; vars: Record<string, string> } | null {
   const atMenu = current.node_type === "collect_input" && current.config.var_key === MENU_CHOICE_VAR;
-  const candidates = message.kind === "interactive_reply" && atMenu ? [...nodes.values()] : [current];
+  const atSavedButtons = current.node_type === "send_buttons" && Boolean(current.config.save_as);
+  const candidates =
+    message.kind === "interactive_reply" && (atMenu || atSavedButtons)
+      ? [current, ...nodes.values()]
+      : [current];
   for (const node of candidates) {
     if (node.node_type !== "send_buttons") continue;
     const cfg = node.config as unknown as SendButtonsNodeConfig;
@@ -1138,9 +1158,9 @@ export function matchSavedButton(
     const hit = cfg.buttons?.find((b) =>
       message.kind === "interactive_reply"
         ? b.reply_id === message.reply_id
-        : b.title.toLowerCase() === typed.toLowerCase().replace(/[\s.!]+$/, ""),
+        : plainTitle(b.title).toLowerCase() === typed.toLowerCase().replace(/[\s.!]+$/, ""),
     );
-    if (hit) return { next: hit.next_node_key, vars: { ...asked, [cfg.save_as]: hit.title } };
+    if (hit) return { next: hit.next_node_key, vars: { ...asked, [cfg.save_as]: plainTitle(hit.title) } };
     if (message.kind !== "text" || !cfg.text_reply) continue;
     const value = normalizeMenuChoice(typed) || (message.has_photo ? "Photo received" : "");
     if (value) return { next: cfg.text_reply.next_node_key, vars: { ...asked, [cfg.text_reply.var_key]: value } };
@@ -1152,15 +1172,18 @@ export function matchSavedButton(
  * Any reply changes `transition_seq`, and a restart ends the run, so the
  * claim only succeeds when the customer has been silent since.
  */
-function continueWhenIdle(
+function startIdleTimer(
   db: AdminClient,
   run: FlowRunRow,
-  idle: NonNullable<CollectInputNodeConfig["idle"]>,
+  node: FlowNodeRow,
   nodes: Map<string, FlowNodeRow>,
 ): void {
+  const idle = node.config.idle as CollectInputNodeConfig["idle"];
+  if (!idle || (idle.unless && run.vars[idle.unless])) return;
+  const waiting = { ...run, current_node_key: node.node_key };
   whenIdle(idle.after_seconds, async () => {
-    if (!(await claimReplyTransition(db, run, idle.next_node_key))) return;
-    await advanceFromNodeKey(db, run, idle.next_node_key, nodes);
+    if (!(await claimReplyTransition(db, waiting, idle.next_node_key))) return;
+    await advanceFromNodeKey(db, waiting, idle.next_node_key, nodes);
   });
 }
 
@@ -1272,7 +1295,14 @@ async function handleReplyForActiveRun(
   //
   // Everything else falls through to the fallback policy below.
   let matched: string | null = null;
-  const rated = matchSavedButton(currentNode, message, nodes);
+  const quick =
+    message.kind === "text" && !message.has_photo
+      ? matchQuickReply(currentNode.config.quick_replies as QuickReplies | undefined, message.text)
+      : undefined;
+  if (quick && !quick.next_node_key) {
+    return { consumed: true, flow_run_id: run.id, outcome: "advanced" };
+  }
+  const rated = quick ? null : matchSavedButton(currentNode, message, nodes);
   if (rated) {
     const newVars = { ...run.vars, ...rated.vars };
     if (!(await claimReplyTransition(db, run, rated.next, { vars: newVars }))) {
@@ -1285,7 +1315,9 @@ async function handleReplyForActiveRun(
     const outcome = await advanceFromNodeKey(db, run, rated.next, nodes);
     return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
   }
-  if (
+  if (quick?.next_node_key) {
+    matched = quick.next_node_key;
+  } else if (
     message.kind === "interactive_reply" &&
     (currentNode.node_type === "send_buttons" ||
       currentNode.node_type === "send_list")
