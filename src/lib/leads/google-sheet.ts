@@ -4,7 +4,8 @@
  * Off unless both GOOGLE_SHEETS_WEBHOOK_URL (the Apps Script web app
  * `/exec` address) and GOOGLE_SHEETS_WEBHOOK_SECRET are set. A flow is
  * a lead form when it has a question saved as `company` or `enquiry`.
- * `name` and `company` fill their own columns. Every other answer becomes
+ * `name`, `company`, `city_state`, `contact_no`, `email` and
+ * `visiting_card` fill their own columns. Every other answer becomes
  * a line under Enquiry Details, labelled from its variable name
  * (`export_country` -> "Export country: UAE").
  *
@@ -24,20 +25,27 @@ export interface LeadRow {
   phone: string
   company: string
   lines: string[]
+  city_state: string
+  contact_no: string
+  email: string
+  visiting_card: string
+  /** Opens the conversation in the CRM, where any photo is. */
+  chat_url: string
   occurred_at: string
 }
 
 const text = (value: unknown): string =>
   typeof value === 'string' ? value.trim().slice(0, 2000) : ''
 
-const UNLABELLED = new Set(['enquiry', 'more'])
+const UNLABELLED = new Set(['enquiry', 'more', 'photo'])
+const OWN_COLUMN = new Set(['name', 'company', 'city_state', 'contact_no', 'email', 'visiting_card'])
 
 /** Turns saved answers into the lines shown under Enquiry Details. */
 export function leadLines(vars: Record<string, unknown>): string[] {
   const lines: string[] = []
   for (const [key, raw] of Object.entries(vars)) {
     const value = text(raw).replace(/\s*\n\s*/g, ' ')
-    if (!value || key === 'name' || key === 'company') continue
+    if (!value || OWN_COLUMN.has(key)) continue
     if (key === 'choice') {
       // A menu number is not an enquiry, but a typed question is.
       if (!/^[1-9]$/.test(value)) lines.push(`Message: ${value}`)
@@ -49,6 +57,16 @@ export function leadLines(vars: Record<string, unknown>): string[] {
     }
   }
   return lines
+}
+
+/** "My name is Asha" -> "Asha". */
+export function cleanName(typed: string): string {
+  return typed.replace(/^(?:my name is|i am|i'm|this is)\s+/i, '') || typed
+}
+
+function chatUrl(conversationId: unknown): string {
+  const site = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '')
+  return site && typeof conversationId === 'string' ? `${site}/inbox?c=${conversationId}` : ''
 }
 
 function appsScriptUrl(raw: string | undefined): string | null {
@@ -96,14 +114,14 @@ export async function recordFlowLead(
   try {
     const { data: run } = await db
       .from('flow_runs')
-      .select('flow_id, contact_id, vars, started_at')
+      .select('flow_id, contact_id, conversation_id, vars, started_at')
       .eq('id', flowRunId)
       .eq('account_id', accountId)
       .maybeSingle()
     if (!run?.contact_id) return
 
     const vars = (run.vars ?? {}) as Record<string, unknown>
-    const name = text(vars.name)
+    const name = cleanName(text(vars.name))
     const company = text(vars.company)
 
     const { data: nodes } = await db
@@ -137,13 +155,20 @@ export async function recordFlowLead(
     }
 
     const digits = String(contact.phone ?? '').replace(/\D/g, '')
+    const phone = digits ? `+${digits}` : ''
+    const contactNo = text(vars.contact_no)
     await sendLeadToSheet({
       key: `${run.flow_id}:${run.contact_id}`,
       source: text(flow?.name),
       name: name || text(contact.name),
-      phone: digits ? `+${digits}` : '',
+      phone,
       company,
       lines: leadLines(vars),
+      city_state: text(vars.city_state),
+      contact_no: /^same\b/i.test(contactNo) ? phone : contactNo,
+      email: text(vars.email),
+      visiting_card: text(vars.visiting_card),
+      chat_url: chatUrl(run.conversation_id),
       occurred_at: String(run.started_at ?? new Date().toISOString()),
     })
   } catch (err) {
