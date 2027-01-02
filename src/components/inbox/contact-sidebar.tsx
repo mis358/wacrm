@@ -15,6 +15,7 @@ import {
   Tag as TagIcon,
   DollarSign,
   StickyNote,
+  ClipboardList,
   Plus,
   X,
 } from "lucide-react";
@@ -53,6 +54,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const [tags, setTags] = useState<(Tag & { contact_tag_id: string })[]>([]);
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [savingTags, setSavingTags] = useState(false);
+  const [details, setDetails] = useState<{ name: string; value: string }[]>([]);
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
 
@@ -62,7 +64,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     const supabase = createClient();
 
     // Fetch deals, notes, and tags in parallel
-    const [dealsRes, notesRes, tagsRes, allTagsRes] = await Promise.all([
+    const [dealsRes, notesRes, tagsRes, allTagsRes, detailsRes] = await Promise.all([
       supabase
         .from("deals")
         .select("*, stage:pipeline_stages(*)")
@@ -78,7 +80,23 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         .select("id, tag_id, tags(*)")
         .eq("contact_id", contact.id),
       supabase.from("tags").select("*").order("name"),
+      supabase
+        .from("contact_custom_values")
+        .select("value, custom_fields(field_name)")
+        .eq("contact_id", contact.id),
     ]);
+
+    if (detailsRes.data) {
+      setDetails(
+        detailsRes.data
+          .map((row: Record<string, unknown>) => ({
+            name: (row.custom_fields as { field_name?: string } | null)?.field_name ?? "",
+            value: String(row.value ?? ""),
+          }))
+          .filter((d) => d.name && d.value)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+    }
 
     if (dealsRes.data) setDeals(dealsRes.data);
     if (notesRes.data) setNotes(notesRes.data);
@@ -310,6 +328,27 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
           {/* Divider */}
           <div className="my-4 border-t border-border" />
+
+          {details.length > 0 && (
+            <>
+              {/* Custom field values, e.g. what the visitor asked the bot */}
+              <div>
+                <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <ClipboardList className="h-3 w-3" />
+                  {tSidebar("leadDetails")}
+                </div>
+                <dl className="mt-2 space-y-2">
+                  {details.map((d) => (
+                    <div key={d.name} className="rounded-lg bg-muted px-3 py-2">
+                      <dt className="text-[10px] text-muted-foreground">{d.name}</dt>
+                      <dd className="whitespace-pre-wrap break-words text-xs text-foreground">{d.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+              <div className="my-4 border-t border-border" />
+            </>
+          )}
 
           {/* Active Deals */}
           <div>
