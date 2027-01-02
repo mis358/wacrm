@@ -39,7 +39,7 @@ import {
   engineSendMedia,
   engineSendText,
 } from "./meta-send";
-import { missingDetails, parseDetails } from "./details";
+import { detailList, missingDetails, parseDetails, usableName } from "./details";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { pauseAfterDocument } from "./pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -721,12 +721,13 @@ async function advanceFromNodeKey(
       // wake us up via handleReplyForActiveRun's collect_input branch.
       const cfg = node.config as unknown as CollectInputNodeConfig;
       try {
+        if (cfg.details?.from_whatsapp) await fillFromWhatsApp(db, run);
         const { whatsapp_message_id } = await engineSendText({
           accountId: run.account_id,
     userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.prompt_text, run.vars),
+          text: questionText(cfg, run.vars),
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {
           node_type: "collect_input",
@@ -1137,6 +1138,31 @@ export function matchSavedButton(
   return null;
 }
 
+/** Saves the name and number WhatsApp already gave us, so they are not asked. */
+async function fillFromWhatsApp(db: AdminClient, run: FlowRunRow): Promise<void> {
+  const { data } = await db
+    .from("contacts")
+    .select("name, phone")
+    .eq("id", run.contact_id!)
+    .maybeSingle();
+  const contact = data as { name?: string | null; phone?: string | null } | null;
+  const name = usableName(contact?.name);
+  const vars = {
+    ...run.vars,
+    ...(name && !run.vars.name && { name }),
+    ...(contact?.phone && !run.vars.contact_no && { contact_no: "SAME" }),
+  };
+  const { error } = await db.from("flow_runs").update({ vars }).eq("id", run.id);
+  // Not saved: ask for everything instead of losing it.
+  if (!error) run.vars = vars;
+}
+
+function questionText(cfg: CollectInputNodeConfig, vars: Record<string, unknown>): string {
+  const text = (!vars.name && cfg.details?.no_name_text) || cfg.prompt_text;
+  const filled = interpolateVars(text, vars);
+  return cfg.details ? filled.replace("[details]", detailList(vars)) : filled;
+}
+
 /** One reply to a question that asks for all contact details together. */
 async function askForDetails(
   db: AdminClient,
@@ -1147,7 +1173,7 @@ async function askForDetails(
   typed: string,
   nodes: Map<string, FlowNodeRow>,
 ): Promise<DispatchInboundResult> {
-  const asked = [cfg.prompt_text, details.first_text, details.missing_text, details.none_text, details.card_text]
+  const asked = [cfg.prompt_text, details.no_name_text, details.first_text, details.missing_text, details.none_text, details.card_text]
     .filter(Boolean)
     .join("\n");
   const found = isMenuRequest(typed, details.menu_words) ? {} : parseDetails(typed, run.vars, asked);
@@ -1175,7 +1201,7 @@ async function askForDetails(
       contactId: run.contact_id!,
       text: [
         Object.keys(found).length > 0 ? details.missing_text : details.first_text,
-        missing.map((f) => `${f.label}:`).join("\n"),
+        detailList(newVars),
         canBeNone ? details.none_text : undefined,
         details.card_text,
       ]
@@ -1334,7 +1360,7 @@ async function handleReplyForActiveRun(
           userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.prompt_text, run.vars),
+          text: questionText(cfg, run.vars),
         });
       }
     } catch (err) {

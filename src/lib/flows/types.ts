@@ -137,6 +137,13 @@ export interface CollectInputNodeConfig {
    * of `menu_words`, is not an answer.
    */
   details?: {
+    /**
+     * Takes the name and number from WhatsApp first, so they are not
+     * asked for. `[details]` in a question becomes the list still needed.
+     */
+    from_whatsapp?: boolean;
+    /** The question when WhatsApp gives no usable name (emoji only). */
+    no_name_text?: string;
     /** Above the missing details when nothing could be read. */
     first_text: string;
     /** Above the missing details when some were read. */

@@ -6,10 +6,10 @@
  */
 export const DETAIL_FIELDS = [
   { key: "name", label: "Name" },
+  { key: "company", label: "Company" },
   { key: "city_state", label: "City and State" },
   { key: "contact_no", label: "Contact No" },
   { key: "email", label: "Email" },
-  { key: "company", label: "Company" },
 ] as const;
 
 type Key = (typeof DETAIL_FIELDS)[number]["key"];
@@ -52,6 +52,19 @@ function valid(key: Key, raw: string): string {
   return value;
 }
 
+/** A WhatsApp profile name without emoji, or "" when it does not name anyone. */
+export function usableName(profileName: unknown): string {
+  if (typeof profileName !== "string" || /[@_]|\d{2}/.test(profileName)) return "";
+  const name = profileName
+    .replace(/[^\p{L}\p{M}\d\s.'&()/-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.'&()/-]+|[\s'&(/-]+$/g, "");
+  return /\p{L}[\p{L}\p{M}]/u.test(name) && !CHAT.test(name) && !NONE.test(name) ? name : "";
+}
+
+export const detailList = (have: Record<string, unknown>) =>
+  missingDetails(have).map((f) => `${f.label}:`).join("\n");
+
 export function missingDetails(have: Record<string, unknown>) {
   return DETAIL_FIELDS.filter(({ key }) => typeof have[key] !== "string" || !have[key]);
 }
@@ -78,7 +91,8 @@ export function parseDetails(message: string, have: Record<string, unknown>, ask
     else if (key === "city_state") {
       const v = valid(key, m[2]);
       if (v) place.push(v);
-    } else if (open(key) || found[key]) {
+    } else {
+      // A named detail also corrects one taken from WhatsApp.
       const v = valid(key, m[2]);
       if (v) found[key] = v;
     }
@@ -120,13 +134,18 @@ export function parseDetails(message: string, have: Record<string, unknown>, ask
     return found;
   }
   // With nothing else to go on, the first line is the name.
-  const nameFirst = open("name") && rest.length > 1 && !STATE.test(rest[0].text) ? take(0) : "";
+  // It may also be typed when it is already known from WhatsApp.
+  const plain = (t: string) => !STATE.test(t) && !COMPANY.test(t);
+  const extraName =
+    rest.length > 2 && plain(rest[0].text) && rest.some((r) => COMPANY.test(r.text)) && rest.some((r) => STATE.test(r.text));
+  const nameFirst =
+    (open("name") && rest.length > 1 && !STATE.test(rest[0].text)) || (extraName && open("company")) ? take(0) : "";
   if (nameFirst) found.name = nameFirst;
   if (open("company")) {
     let i = rest.findLastIndex((r) => COMPANY.test(r.text));
-    if (i < 0 && rest.length > 1) i = rest.findLastIndex((r) => r.afterContact && !STATE.test(r.text));
-    if (i < 0 && rest.length > 1 && !STATE.test(rest[rest.length - 1].text)) i = rest.length - 1;
-    if (i < 0 && rest.length === 1 && rest[0].afterContact && !STATE.test(rest[0].text)) i = 0;
+    if (i < 0) i = rest.findLastIndex((r) => r.afterContact && !STATE.test(r.text));
+    // Asked right after the name, so it is the next line that is not a place.
+    if (i < 0 && (!open("name") || rest.length > 1)) i = rest.findIndex((r) => !STATE.test(r.text));
     if (i >= 0) found.company = take(i);
   }
   if (open("name") && rest.length && !STATE.test(rest[0].text)) found.name = take(0);
