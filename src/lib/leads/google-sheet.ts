@@ -45,7 +45,8 @@ export function leadLines(vars: Record<string, unknown>): string[] {
   const lines: string[] = []
   for (const [key, raw] of Object.entries(vars)) {
     const value = text(raw).replace(/\s*\n\s*/g, ' ')
-    if (!value || OWN_COLUMN.has(key)) continue
+    // A leading underscore marks the flow's own bookkeeping.
+    if (!value || OWN_COLUMN.has(key) || key.startsWith('_')) continue
     if (key === 'choice') {
       // A menu number is not an enquiry, but a typed question is.
       if (!/^[1-9]$/.test(value)) lines.push(`Message: ${value}`)
