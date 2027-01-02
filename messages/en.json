@@ -545,7 +545,8 @@
       "removeTag": "Remove {tag}",
       "tagUpdateFailed": "Could not update contact tags.",
       "noDeals": "No deals",
-      "addNotePlaceholder": "Add a note..."
+      "addNotePlaceholder": "Add a note...",
+      "leadDetails": "Lead details"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -584,7 +585,8 @@
         "email": "Email",
         "company": "Company",
         "tags": "Tags",
-        "createdAt": "Created"
+        "createdAt": "Created",
+        "enquiry": "Enquiry"
       },
       "loading": "Loading contacts...",
       "noContactsMatch": "No contacts match your filters.",
@@ -612,18 +614,18 @@
     },
     "form": {
       "addTitle": "Add Contact",
-      "addDesc": "Create a new contact. Name is required.",
+      "addDesc": "Create a new contact. Phone number is required.",
       "editTitle": "Edit Contact",
       "editDesc": "Update contact details and tags.",
       "nameLabel": "Name",
-      "namePlaceholder": "Jane Doe",
+      "namePlaceholder": "Full name",
       "phoneLabel": "Phone Number",
-      "phonePlaceholder": "+1234567890",
-      "phoneHint": "Include country code, e.g. +1 for US",
+      "phonePlaceholder": "+91 98765 43210",
+      "phoneHint": "Start with the country code, e.g. +91 for India",
       "emailLabel": "Email",
-      "emailPlaceholder": "jane@example.com",
+      "emailPlaceholder": "name@example.com",
       "companyLabel": "Company",
-      "companyPlaceholder": "Acme Corp",
+      "companyPlaceholder": "Company name",
       "tagsLabel": "Tags",
       "tagsPlaceholder": "Select tags...",
       "noTagsFound": "No tags found.",
@@ -651,7 +653,7 @@
         "details": "Details",
         "activity": "Activity",
         "notes": "Notes",
-        "custom": "Custom Fields",
+        "custom": "Lead details",
         "deals": "Deals",
         "tags": "Tags",
         "noTags": "No tags",
