@@ -963,11 +963,22 @@ export function MessageThread({
       if (rejected) {
         toast.error(t("assigneeNoLongerMember"));
         setProfilesVersion((v) => v + 1);
+      } else {
+        // Open deals follow the chat to the same person.
+        const owner = profiles.find((p) => p.user_id === assignedAgentId);
+        if (!assignedAgentId || owner) {
+          const { error: dealError } = await supabase
+            .from("deals")
+            .update({ assigned_to: owner?.id ?? null })
+            .eq("contact_id", conversation.contact_id)
+            .eq("status", "open");
+          if (dealError) console.error("Failed to assign the deal:", dealError.message);
+        }
       }
 
       onAssignChange(conversation.id, assignedAgentId);
     },
-    [conversation, onAssignChange, t],
+    [conversation, onAssignChange, profiles, t],
   );
 
   // Empty state — same WhatsApp-style doodle background as the active
