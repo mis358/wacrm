@@ -123,11 +123,22 @@ export interface CollectInputNodeConfig {
    */
   photo?: { var_key: string; next_node_key: string };
   /**
-   * Set on questions that must be answered before a menu is offered. A
-   * menu number, or one of `words`, is not saved: `text` is sent and the
-   * same question stays open.
+   * Set when the question asks for name, city, contact number, email and
+   * company together. Each is saved under its own name (see details.ts)
+   * and only the missing ones are asked for again. A menu number, or one
+   * of `menu_words`, is not an answer.
    */
-  menu_first?: { text: string; words?: string[] };
+  details?: {
+    /** Above the missing details when nothing could be read. */
+    first_text: string;
+    /** Above the missing details when some were read. */
+    missing_text: string;
+    /** Added when an email or company is missing. */
+    none_text?: string;
+    /** Added at the end. */
+    card_text?: string;
+    menu_words?: string[];
+  };
   /** Prompt text sent to the customer before they reply. */
   prompt_text: string;
   /**

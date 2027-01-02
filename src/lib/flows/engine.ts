@@ -39,6 +39,7 @@ import {
   engineSendMedia,
   engineSendText,
 } from "./meta-send";
+import { missingDetails, parseDetails } from "./details";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { pauseAfterDocument } from "./pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -1105,6 +1106,60 @@ function restartsFlow(flow: FlowRow, message: ParsedInbound): boolean {
   return matchesKeywordTrigger(message.text, { ...config, keywords: phrases });
 }
 
+/** One reply to a question that asks for all contact details together. */
+async function askForDetails(
+  db: AdminClient,
+  run: FlowRunRow,
+  node: FlowNodeRow,
+  cfg: CollectInputNodeConfig,
+  details: NonNullable<CollectInputNodeConfig["details"]>,
+  typed: string,
+  nodes: Map<string, FlowNodeRow>,
+): Promise<DispatchInboundResult> {
+  const asked = [cfg.prompt_text, details.first_text, details.missing_text, details.none_text, details.card_text]
+    .filter(Boolean)
+    .join("\n");
+  const found = isMenuRequest(typed, details.menu_words) ? {} : parseDetails(typed, run.vars, asked);
+  const newVars = { ...run.vars, ...found };
+  const missing = missingDetails(newVars);
+  const nextKey = missing.length === 0 ? cfg.next_node_key : node.node_key;
+  if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
+    return lostReplyRace(db, run, node.node_key);
+  }
+  run.vars = newVars;
+  await logEvent(db, run.id, "node_entered", node.node_key, {
+    captured_key: Object.keys(found).join(","),
+    missing: missing.map((f) => f.key).join(","),
+  });
+  if (missing.length === 0) {
+    const outcome = await advanceFromNodeKey(db, run, nextKey, nodes);
+    return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
+  }
+  const canBeNone = missing.some((f) => f.key === "email" || f.key === "company");
+  try {
+    await engineSendText({
+      accountId: run.account_id,
+      userId: run.user_id,
+      conversationId: run.conversation_id!,
+      contactId: run.contact_id!,
+      text: [
+        Object.keys(found).length > 0 ? details.missing_text : details.first_text,
+        missing.map((f) => `${f.label}:`).join("\n"),
+        canBeNone ? details.none_text : undefined,
+        details.card_text,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+  } catch (err) {
+    await logEvent(db, run.id, "error", node.node_key, {
+      reason: "reprompt_send_failed",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return { consumed: true, flow_run_id: run.id, outcome: "advanced" };
+}
+
 async function handleReplyForActiveRun(
   db: AdminClient,
   run: FlowRunRow,
@@ -1149,32 +1204,15 @@ async function handleReplyForActiveRun(
     const varKey = photo?.var_key ?? cfg.var_key;
     const nextKey = photo?.next_node_key ?? cfg.next_node_key;
     const typed = message.text.trim();
-    if (!photo && cfg.menu_first && isMenuRequest(typed, cfg.menu_first.words)) {
-      // Not an answer. Ask again without using up a fallback attempt.
-      await logEvent(db, run.id, "fallback_fired", currentNode.node_key, {
-        action: "menu_before_answer",
-      });
-      try {
-        await engineSendText({
-          accountId: run.account_id,
-          userId: run.user_id,
-          conversationId: run.conversation_id!,
-          contactId: run.contact_id!,
-          text: interpolateVars(cfg.menu_first.text, run.vars),
-        });
-      } catch (err) {
-        await logEvent(db, run.id, "error", currentNode.node_key, {
-          reason: "reprompt_send_failed",
-          detail: err instanceof Error ? err.message : String(err),
-        });
-      }
-      return { consumed: true, flow_run_id: run.id, outcome: "fallback_fired" };
+    if (cfg.details && !photo && nextKey) {
+      return askForDetails(db, run, currentNode, cfg, cfg.details, typed, nodes);
     }
     let captured = typed;
     if (photo) captured = typed ? `Photo received - ${typed}` : "Photo received";
     else if (cfg.var_key === MENU_CHOICE_VAR) captured = normalizeMenuChoice(typed);
     if (captured.length > 0 && varKey && nextKey) {
-      const newVars = { ...run.vars, [varKey]: captured };
+      const inCaption = cfg.details ? parseDetails(typed, run.vars, cfg.prompt_text) : {};
+      const newVars = { ...run.vars, ...inCaption, [varKey]: captured };
       if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
