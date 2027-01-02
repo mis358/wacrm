@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import type { Pipeline, PipelineStage, Deal } from "@/types";
+import type { Pipeline, PipelineStage, Deal, Profile } from "@/types";
 import { PipelineBoard } from "@/components/pipelines/pipeline-board";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
@@ -60,6 +60,9 @@ export default function PipelinesPage() {
   const [stages, setStages] = useState<PipelineStage[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [people, setPeople] = useState<Profile[]>([]);
+  // "" = everyone, "none" = no salesperson yet, otherwise a profile id.
+  const [ownerFilter, setOwnerFilter] = useState("");
 
   // Dialog / sheet state
   const [newPipelineOpen, setNewPipelineOpen] = useState(false);
@@ -142,6 +145,25 @@ export default function PipelinesPage() {
 
     return pipeline as Pipeline;
   }, [supabase, accountId, t]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void supabase
+      .from("profiles")
+      .select("*")
+      .order("full_name")
+      .then(({ data }) => {
+        if (!cancelled) setPeople((data ?? []) as Profile[]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase]);
+
+  const shownDeals =
+    ownerFilter === ""
+      ? deals
+      : deals.filter((d) => (d.assigned_to ?? "none") === ownerFilter);
 
   // Initial load + seed-if-empty
   useEffect(() => {
@@ -367,6 +389,20 @@ export default function PipelinesPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <select
+            value={ownerFilter}
+            onChange={(e) => setOwnerFilter(e.target.value)}
+            aria-label={t("salesperson")}
+            className="h-9 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-primary"
+          >
+            <option value="">{t("everyone")}</option>
+            <option value="none">{t("notAssigned")}</option>
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name || p.email}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center gap-2">
@@ -415,10 +451,10 @@ export default function PipelinesPage() {
         </div>
       ) : (
         <>
-          <PipelineAnalytics stages={stages} deals={deals} />
+          <PipelineAnalytics stages={stages} deals={shownDeals} />
           <PipelineBoard
             stages={stages}
-            deals={deals}
+            deals={shownDeals}
             onDealMoved={handleDealMoved}
             onAddDeal={handleAddDeal}
             onEditDeal={handleEditDeal}
