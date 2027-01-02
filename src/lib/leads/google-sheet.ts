@@ -16,6 +16,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { saveLeadDetails } from './crm-details'
+import { saveLeadDeal } from './deals'
 
 const TIMEOUT_MS = 10_000
 const ATTEMPTS = 2
@@ -117,7 +118,7 @@ export async function recordFlowLead(
   try {
     const { data: run } = await db
       .from('flow_runs')
-      .select('flow_id, contact_id, conversation_id, vars, started_at')
+      .select('user_id, flow_id, contact_id, conversation_id, vars, started_at')
       .eq('id', flowRunId)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -166,6 +167,17 @@ export async function recordFlowLead(
     // Feedback has fields of its own in the CRM.
     const enquiry = { ...vars, feedback: '', feedback_remarks: '' }
     await saveLeadDetails(db, accountId, run.contact_id, vars, leadLines(enquiry)).catch((err) => console.error('[leads] CRM details failed:', err instanceof Error ? err.message : err))
+
+    await saveLeadDeal(db, {
+      accountId,
+      userId: run.user_id,
+      flowName: text(flow?.name),
+      contactId: run.contact_id,
+      conversationId: run.conversation_id ?? null,
+      name: name || text(contact.name) || text(contact.phone) || 'Visitor',
+      vars,
+      lines: leadLines(enquiry),
+    }).catch((err) => console.error('[leads] deal failed:', err instanceof Error ? err.message : err))
 
     const digits = String(contact.phone ?? '').replace(/\D/g, '')
     const phone = digits ? `+${digits}` : ''
