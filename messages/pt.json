@@ -818,7 +818,10 @@
         "proposalSent": "Proposta enviada",
         "negotiation": "Negociação",
         "won": "Ganho"
-      }
+      },
+      "salesperson": "Vendedor",
+      "everyone": "Todos os vendedores",
+      "notAssigned": "Não atribuído"
     },
     "board": {
       "dropDealHere": "Solte um negócio aqui",

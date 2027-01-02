@@ -818,7 +818,10 @@
         "proposalSent": "제안서 발송",
         "negotiation": "협상",
         "won": "성사"
-      }
+      },
+      "salesperson": "영업 담당자",
+      "everyone": "모든 담당자",
+      "notAssigned": "미배정"
     },
     "board": {
       "dropDealHere": "여기에 딜을 놓으세요",

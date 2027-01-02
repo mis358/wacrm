@@ -818,7 +818,10 @@
         "proposalSent": "Proposal Sent",
         "negotiation": "Negotiation",
         "won": "Won"
-      }
+      },
+      "salesperson": "Salesperson",
+      "everyone": "All salespeople",
+      "notAssigned": "Not assigned"
     },
     "board": {
       "dropDealHere": "Drop a deal here",
