@@ -3,8 +3,10 @@
  *
  * Off unless both GOOGLE_SHEETS_WEBHOOK_URL (the Apps Script web app
  * `/exec` address) and GOOGLE_SHEETS_WEBHOOK_SECRET are set. A flow is
- * a lead form when it has a question saved as `enquiry`. It may also
- * save `name`, `company` and `more` (later messages).
+ * a lead form when it has a question saved as `company` or `enquiry`.
+ * `name` and `company` fill their own columns. Every other answer becomes
+ * a line under Enquiry Details, labelled from its variable name
+ * (`export_country` -> "Export country: UAE").
  *
  * Sent after every answer, not only at the end, so a visitor who stops
  * half-way is still recorded. The script keeps one row per visitor per
@@ -21,13 +23,33 @@ export interface LeadRow {
   name: string
   phone: string
   company: string
-  enquiry: string
-  more: string
+  lines: string[]
   occurred_at: string
 }
 
 const text = (value: unknown): string =>
   typeof value === 'string' ? value.trim().slice(0, 2000) : ''
+
+const UNLABELLED = new Set(['enquiry', 'more'])
+
+/** Turns saved answers into the lines shown under Enquiry Details. */
+export function leadLines(vars: Record<string, unknown>): string[] {
+  const lines: string[] = []
+  for (const [key, raw] of Object.entries(vars)) {
+    const value = text(raw).replace(/\s*\n\s*/g, ' ')
+    if (!value || key === 'name' || key === 'company') continue
+    if (key === 'choice') {
+      // A menu number is not an enquiry, but a typed question is.
+      if (!/^[1-9]$/.test(value)) lines.push(`Message: ${value}`)
+    } else if (UNLABELLED.has(key)) {
+      lines.push(value)
+    } else {
+      const label = key.replace(/_/g, ' ')
+      lines.push(`${label[0].toUpperCase()}${label.slice(1)}: ${value}`)
+    }
+  }
+  return lines
+}
 
 function appsScriptUrl(raw: string | undefined): string | null {
   if (!raw) return null
@@ -83,8 +105,6 @@ export async function recordFlowLead(
     const vars = (run.vars ?? {}) as Record<string, unknown>
     const name = text(vars.name)
     const company = text(vars.company)
-    const enquiry = text(vars.enquiry)
-    const more = text(vars.more)
 
     const { data: nodes } = await db
       .from('flow_nodes')
@@ -92,7 +112,7 @@ export async function recordFlowLead(
       .eq('flow_id', run.flow_id)
       .eq('node_type', 'collect_input')
     const isLeadForm = (nodes ?? []).some(
-      (n) => (n.config as { var_key?: string } | null)?.var_key === 'enquiry',
+      (n) => ['company', 'enquiry'].includes((n.config as { var_key?: string } | null)?.var_key ?? ''),
     )
     if (!isLeadForm) return
 
@@ -123,8 +143,7 @@ export async function recordFlowLead(
       name: name || text(contact.name),
       phone: digits ? `+${digits}` : '',
       company,
-      enquiry,
-      more,
+      lines: leadLines(vars),
       occurred_at: String(run.started_at ?? new Date().toISOString()),
     })
   } catch (err) {
